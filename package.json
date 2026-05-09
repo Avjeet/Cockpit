@@ -1,0 +1,23 @@
+{
+  "name": "cockpit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal dashboard: Jira tickets, GitLab MRs, Claude session history",
+  "bin": {
+    "cockpit": "./bin/cockpit.ts"
+  },
+  "scripts": {
+    "serve": "node bin/cockpit.ts serve",
+    "open": "node bin/cockpit.ts open",
+    "status": "node bin/cockpit.ts status"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.32.0",
+    "imapflow": "^1.3.3",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
