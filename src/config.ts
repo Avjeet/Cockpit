@@ -1,6 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { openCodeDataDir } from "./opencode-sessions.ts";
 
 export type JiraConfig = { url: string; email: string; token: string } | null;
 export type GitLabConfig = { apiUrl: string; token: string } | null;
@@ -15,6 +16,8 @@ export type MailConfig = {
   secure: boolean;
 } | null;
 
+export type SessionProvider = "claude" | "opencode";
+
 export type Config = {
   jira: JiraConfig;
   gitlab: GitLabConfig;
@@ -24,7 +27,7 @@ export type Config = {
   mail: MailConfig;
   pinnedProjects: string[];
   pollIntervals: { jiraMs: number; gitlabMs: number; githubMs: number; mailMs: number };
-  sessions: { historyPath: string; projectsRoot: string };
+  sessions: { provider: SessionProvider; historyPath: string; projectsRoot: string; openCodeDataDir: string };
   errors: string[];
 };
 
@@ -123,6 +126,20 @@ export async function loadConfig(): Promise<Config> {
     };
   }
 
+  // Auto-detect session provider. Explicit env var wins; otherwise probe for
+  // OpenCode data dir, fall back to Claude Code.
+  const envProvider = process.env.COCKPIT_SESSION_PROVIDER as SessionProvider | undefined;
+  let provider: SessionProvider = envProvider ?? "claude";
+  const ocDataDir = openCodeDataDir();
+  if (!envProvider) {
+    try {
+      await stat(join(ocDataDir, "session"));
+      provider = "opencode";
+    } catch {
+      // OpenCode not present — keep "claude"
+    }
+  }
+
   return {
     jira,
     gitlab,
@@ -133,8 +150,10 @@ export async function loadConfig(): Promise<Config> {
     pinnedProjects: ["shop", "theme", "jtlconnector"],
     pollIntervals: { jiraMs: 90_000, gitlabMs: 60_000, githubMs: 90_000, mailMs: 120_000 },
     sessions: {
+      provider,
       historyPath: join(home, ".claude", "history.jsonl"),
       projectsRoot: join(home, ".claude", "projects"),
+      openCodeDataDir: ocDataDir,
     },
     errors,
   };

@@ -33,6 +33,11 @@ import {
   watchSessions,
   type SessionMeta,
 } from "./sessions.ts";
+import {
+  listOpenCodeSessions,
+  detectOpenCodeSessionState,
+  watchOpenCodeSessions,
+} from "./opencode-sessions.ts";
 import { Summarizer } from "./summarize.ts";
 import { writeSessionFile, removeSessionFile } from "./session-file.ts";
 import { TreeStore, type TreeSnapshot } from "./tree.ts";
@@ -122,28 +127,44 @@ export async function startServer(): Promise<{ port: number; url: string; close:
   let sessionsCache: SessionMeta[] = [];
   const refreshSessions = async (): Promise<void> => {
     try {
-      const entries = await indexHistory(cfg.sessions.historyPath);
-      const files = await listSessionFiles(cfg.sessions.projectsRoot);
-      const metas: SessionMeta[] = [];
-      for (const e of entries) {
-        const filePath = files.get(e.sessionId) ?? null;
-        const m = await buildSessionMeta(e, filePath, cfg.pinnedProjects);
-        if (filePath && m.fileSize > 0) {
-          try {
-            m.state = await detectSessionState(filePath, m.fileSize, m.fileMtime);
-          } catch {
-            m.state = "idle";
+      let metas: SessionMeta[];
+
+      if (cfg.sessions.provider === "opencode") {
+        metas = await listOpenCodeSessions(cfg.sessions.openCodeDataDir, cfg.pinnedProjects);
+        for (const m of metas) {
+          m.state = await detectOpenCodeSessionState(m);
+          const cached = await summarizer.getCached(m.sessionId, m.promptHash);
+          if (cached) {
+            (m as any).summary = cached;
+          } else {
+            summarizer.enqueue(m);
           }
         }
-        metas.push(m);
+      } else {
+        const entries = await indexHistory(cfg.sessions.historyPath);
+        const files = await listSessionFiles(cfg.sessions.projectsRoot);
+        metas = [];
+        for (const e of entries) {
+          const filePath = files.get(e.sessionId) ?? null;
+          const m = await buildSessionMeta(e, filePath, cfg.pinnedProjects);
+          if (filePath && m.fileSize > 0) {
+            try {
+              m.state = await detectSessionState(filePath, m.fileSize, m.fileMtime);
+            } catch {
+              m.state = "idle";
+            }
+          }
+          metas.push(m);
 
-        const cached = await summarizer.getCached(m.sessionId, m.promptHash);
-        if (cached) {
-          (m as any).summary = cached;
-        } else {
-          summarizer.enqueue(m);
+          const cached = await summarizer.getCached(m.sessionId, m.promptHash);
+          if (cached) {
+            (m as any).summary = cached;
+          } else {
+            summarizer.enqueue(m);
+          }
         }
       }
+
       sessionsCache = metas;
       rebuildTree();
     } catch (err: any) {
@@ -237,9 +258,9 @@ export async function startServer(): Promise<{ port: number; url: string; close:
     bus.broadcast({ kind: "tree:full", snapshot: treeSnapshot });
   };
 
-  const sessionWatcher = watchSessions(cfg.sessions.historyPath, () => {
-    void refreshSessions();
-  });
+  const sessionWatcher = cfg.sessions.provider === "opencode"
+    ? watchOpenCodeSessions(cfg.sessions.openCodeDataDir, () => { void refreshSessions(); })
+    : watchSessions(cfg.sessions.historyPath, () => { void refreshSessions(); });
 
   bus.onAny = (event) => {
     if (
